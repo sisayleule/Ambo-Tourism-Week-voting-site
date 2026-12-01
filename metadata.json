@@ -1,0 +1,6 @@
+{
+  "name": "Ambo University Tourism Week | Beauty Pageant Voting",
+  "description": "Official online voting portal for Ambo University (Woliso Campus) Tourism Week Beauty Pageant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
