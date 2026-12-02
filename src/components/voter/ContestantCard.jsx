@@ -48,6 +48,7 @@ export default function ContestantCard({
   return (
     <Card padding="sm" hoverable className="flex flex-col justify-between">
       <div>
+        {/* Photo — no overlay badge on mobile; overlay badge on sm+ */}
         <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-gradient-to-br from-royal-100 via-cream-200 to-gold-100">
           {showImage ? (
             <img
@@ -72,7 +73,8 @@ export default function ContestantCard({
             </div>
           )}
 
-          <div className="absolute top-2.5 left-2.5">
+          {/* sm+ only: pill overlaid on photo (original position) */}
+          <div className="absolute top-2.5 left-2.5 hidden sm:block" aria-hidden="true">
             <Badge variant="info" className="bg-white/95 backdrop-blur-xs">
               No. {numberLabel}
             </Badge>
@@ -80,6 +82,15 @@ export default function ContestantCard({
         </div>
 
         <div className="mt-3">
+          {/*
+           * Mobile only (< sm): number pill in normal flow, above the name.
+           * This is the accessible label — aria-hidden is on the sm+ duplicate above.
+           * The gap-y between pill and name is handled by space-y-1 on the wrapper.
+           */}
+          <div className="mb-1 sm:hidden">
+            <Badge variant="info">No. {numberLabel}</Badge>
+          </div>
+
           <h2 className="font-display text-base font-bold text-royal-800 sm:text-lg">
             {contestant.name}
           </h2>

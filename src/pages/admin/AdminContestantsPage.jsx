@@ -6,6 +6,7 @@ import Button from '../../components/ui/Button';
 import Card from '../../components/ui/Card';
 import EmptyState from '../../components/ui/EmptyState';
 import Skeleton from '../../components/ui/Skeleton';
+import { CATEGORIES, categoryLabel } from '../../lib/categories';
 import { supabase } from '../../lib/supabase';
 
 function isSafeImageUrl(url) {
@@ -47,11 +48,23 @@ function ContestantThumb({ name, profileImage }) {
   );
 }
 
+/** Returns the next available number for a given category from the contestants list. */
+function nextNumberForCategory(contestants, cat) {
+  const nums = contestants
+    .filter((c) => c.category === cat)
+    .map((c) => c.contestant_number);
+  if (nums.length === 0) return 1;
+  return Math.max(...nums) + 1;
+}
+
 export default function AdminContestantsPage() {
   const [contestants, setContestants] = useState([]);
   const [voteCounts, setVoteCounts] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+
+  // Filter: 'all' | 'male' | 'female'
+  const [categoryFilter, setCategoryFilter] = useState('all');
 
   const [formModalOpen, setFormModalOpen] = useState(false);
   const [editingContestant, setEditingContestant] = useState(null);
@@ -59,7 +72,6 @@ export default function AdminContestantsPage() {
 
   const loadData = useCallback(async () => {
     if (!supabase) return;
-
     setLoading(true);
     setError('');
 
@@ -67,14 +79,13 @@ export default function AdminContestantsPage() {
       const [contestantsRes, resultsRes] = await Promise.all([
         supabase
           .from('contestants')
-          .select('id, contestant_number, name, description, profile_image, created_at')
+          .select('id, category, contestant_number, name, description, profile_image, created_at')
+          .order('category', { ascending: true })
           .order('contestant_number', { ascending: true }),
         supabase.rpc('get_results'),
       ]);
 
-      if (contestantsRes.error) {
-        throw contestantsRes.error;
-      }
+      if (contestantsRes.error) throw contestantsRes.error;
 
       setContestants(contestantsRes.data ?? []);
 
@@ -98,13 +109,15 @@ export default function AdminContestantsPage() {
     loadData();
   }, [loadData]);
 
-  const nextAvailableNumber = useMemo(() => {
-    if (contestants.length === 0) return 1;
-    const maxNum = contestants.reduce(
-      (max, item) => (item.contestant_number > max ? item.contestant_number : max),
-      0
-    );
-    return maxNum + 1;
+  // Per-category next-number helper passed to the form modal
+  const getNextNumberForCategory = useCallback(
+    (cat) => nextNumberForCategory(contestants, cat),
+    [contestants]
+  );
+
+  // Default category for "Add" button — first in CATEGORIES that has entries, else 'male'
+  const defaultAddCategory = useMemo(() => {
+    return CATEGORIES.find(({ value }) => contestants.some((c) => c.category === value))?.value ?? 'male';
   }, [contestants]);
 
   const openAddModal = () => {
@@ -117,7 +130,21 @@ export default function AdminContestantsPage() {
     setFormModalOpen(true);
   };
 
+  // Filtered list for display
+  const filteredContestants = useMemo(() => {
+    if (categoryFilter === 'all') return contestants;
+    return contestants.filter((c) => c.category === categoryFilter);
+  }, [contestants, categoryFilter]);
+
   const showVoteColumn = voteCounts !== null;
+
+  // Filter tabs: All + each category that has at least one contestant
+  const filterTabs = useMemo(() => {
+    const populated = CATEGORIES.filter(({ value }) =>
+      contestants.some((c) => c.category === value)
+    );
+    return [{ value: 'all', label: 'All' }, ...populated.map(({ value }) => ({ value, label: categoryLabel(value) }))];
+  }, [contestants]);
 
   return (
     <div className="space-y-5">
@@ -132,6 +159,26 @@ export default function AdminContestantsPage() {
           Add contestant
         </Button>
       </div>
+
+      {/* Category Filter */}
+      {!loading && contestants.length > 0 && filterTabs.length > 2 && (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by category">
+          {filterTabs.map(({ value, label }) => (
+            <button
+              key={value}
+              onClick={() => setCategoryFilter(value)}
+              className={`min-h-[36px] rounded-xl border px-3.5 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-royal-500 ${
+                categoryFilter === value
+                  ? 'border-royal-500 bg-royal-500 text-white'
+                  : 'border-ink-200 bg-white text-ink-700 hover:border-royal-300 hover:bg-royal-50'
+              }`}
+              aria-pressed={categoryFilter === value}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* Content */}
       {loading ? (
@@ -169,13 +216,19 @@ export default function AdminContestantsPage() {
             </Button>
           }
         />
+      ) : filteredContestants.length === 0 ? (
+        <EmptyState
+          title={`No ${categoryLabel(categoryFilter)} contestants yet`}
+          message="Switch the filter or add a contestant in this category."
+        />
       ) : (
         <>
           {/* Mobile Stacked Cards */}
           <div className="space-y-3 md:hidden">
-            {contestants.map((contestant) => {
+            {filteredContestants.map((contestant) => {
               const numberLabel = String(contestant.contestant_number).padStart(2, '0');
               const votes = showVoteColumn ? (voteCounts.get(contestant.id) ?? 0) : null;
+              const catLabel = categoryLabel(contestant.category);
 
               return (
                 <Card key={contestant.id} padding="sm" className="space-y-3">
@@ -187,6 +240,7 @@ export default function AdminContestantsPage() {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge variant="info">No. {numberLabel}</Badge>
+                        <Badge variant="neutral">{catLabel}</Badge>
                         {showVoteColumn && (
                           <span className="text-xs font-semibold text-ink-500 tabular-nums">
                             {votes} {votes === 1 ? 'vote' : 'votes'}
@@ -235,38 +289,25 @@ export default function AdminContestantsPage() {
               <table className="w-full border-collapse text-left">
                 <thead>
                   <tr className="border-b border-gold-200/80 bg-cream-50 text-xs font-semibold tracking-wide text-ink-500 uppercase">
-                    <th scope="col" className="px-4 py-3.5">
-                      Photo
-                    </th>
-                    <th scope="col" className="px-4 py-3.5">
-                      No.
-                    </th>
-                    <th scope="col" className="px-4 py-3.5">
-                      Name
-                    </th>
-                    <th scope="col" className="px-4 py-3.5">
-                      Description
-                    </th>
+                    <th scope="col" className="px-4 py-3.5">Photo</th>
+                    <th scope="col" className="px-4 py-3.5">No.</th>
+                    <th scope="col" className="px-4 py-3.5">Category</th>
+                    <th scope="col" className="px-4 py-3.5">Name</th>
+                    <th scope="col" className="px-4 py-3.5">Description</th>
                     {showVoteColumn && (
-                      <th scope="col" className="px-4 py-3.5 text-right">
-                        Votes
-                      </th>
+                      <th scope="col" className="px-4 py-3.5 text-right">Votes</th>
                     )}
-                    <th scope="col" className="px-4 py-3.5 text-right">
-                      Actions
-                    </th>
+                    <th scope="col" className="px-4 py-3.5 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-ink-100 text-sm">
-                  {contestants.map((contestant) => {
+                  {filteredContestants.map((contestant) => {
                     const numberLabel = String(contestant.contestant_number).padStart(2, '0');
                     const votes = showVoteColumn ? (voteCounts.get(contestant.id) ?? 0) : null;
+                    const catLabel = categoryLabel(contestant.category);
 
                     return (
-                      <tr
-                        key={contestant.id}
-                        className="transition-colors hover:bg-cream-50/70"
-                      >
+                      <tr key={contestant.id} className="transition-colors hover:bg-cream-50/70">
                         <td className="px-4 py-3">
                           <ContestantThumb
                             name={contestant.name}
@@ -276,13 +317,14 @@ export default function AdminContestantsPage() {
                         <td className="px-4 py-3 whitespace-nowrap">
                           <Badge variant="info">No. {numberLabel}</Badge>
                         </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <Badge variant="neutral">{catLabel}</Badge>
+                        </td>
                         <td className="px-4 py-3 font-display text-base font-bold text-royal-800">
                           {contestant.name}
                         </td>
                         <td className="max-w-xs px-4 py-3 text-ink-500">
-                          <p className="line-clamp-2">
-                            {contestant.description || '—'}
-                          </p>
+                          <p className="line-clamp-2">{contestant.description || '—'}</p>
                         </td>
                         {showVoteColumn && (
                           <td className="px-4 py-3 text-right font-semibold text-royal-800 tabular-nums whitespace-nowrap">
@@ -322,7 +364,8 @@ export default function AdminContestantsPage() {
         isOpen={formModalOpen}
         onClose={() => setFormModalOpen(false)}
         contestant={editingContestant}
-        defaultNumber={nextAvailableNumber}
+        defaultCategory={defaultAddCategory}
+        getNextNumberForCategory={getNextNumberForCategory}
         onSaved={loadData}
       />
 

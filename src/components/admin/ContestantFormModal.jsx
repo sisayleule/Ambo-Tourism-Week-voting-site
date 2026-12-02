@@ -4,17 +4,19 @@ import {
   uploadContestantPhoto,
   validateImageFile,
 } from '../../lib/imageUpload';
+import { CATEGORIES, categoryLabel } from '../../lib/categories';
 import { supabase } from '../../lib/supabase';
 import Button from '../ui/Button';
 import Modal from '../ui/Modal';
 import { useToast } from '../ui/Toast';
 
-function mapContestantSaveError(error, contestantNumber) {
+function mapContestantSaveError(error, contestantNumber, category) {
   const code = error?.code || '';
   const message = (error?.message || '').toLowerCase();
 
   if (code === '23505' || message.includes('duplicate key') || message.includes('contestant_number')) {
-    return `Contestant number ${contestantNumber} is already used.`;
+    const catLabel = categoryLabel(category);
+    return `Number ${contestantNumber} is already used in ${catLabel}.`;
   }
 
   if (
@@ -41,11 +43,14 @@ export default function ContestantFormModal({
   onClose,
   contestant,
   defaultNumber,
+  defaultCategory,
+  getNextNumberForCategory,
   onSaved,
 }) {
   const toast = useToast();
   const isEditMode = Boolean(contestant);
 
+  const [category, setCategory] = useState('male');
   const [numberInput, setNumberInput] = useState('');
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -53,7 +58,7 @@ export default function ContestantFormModal({
   const [previewUrl, setPreviewUrl] = useState('');
   const [removeExistingPhoto, setRemoveExistingPhoto] = useState(false);
 
-  const [errors, setErrors] = useState({ number: '', name: '', description: '', photo: '' });
+  const [errors, setErrors] = useState({ category: '', number: '', name: '', description: '', photo: '' });
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
@@ -61,6 +66,8 @@ export default function ContestantFormModal({
   const submittingRef = useRef(false);
   const fileInputRef = useRef(null);
 
+  const categoryId = useId();
+  const categoryErrorId = useId();
   const numberId = useId();
   const numberErrorId = useId();
   const nameId = useId();
@@ -70,43 +77,58 @@ export default function ContestantFormModal({
   const photoId = useId();
   const photoErrorId = useId();
 
+  // Seed form from props when modal opens
   useEffect(() => {
     if (!isOpen) return;
 
-    setNumberInput(
-      contestant ? String(contestant.contestant_number) : String(defaultNumber)
-    );
+    const initCategory = contestant?.category ?? defaultCategory ?? 'male';
+    const initNumber = contestant
+      ? String(contestant.contestant_number)
+      : String(defaultNumber ?? getNextNumberForCategory?.(initCategory) ?? 1);
+
+    setCategory(initCategory);
+    setNumberInput(initNumber);
     setName(contestant?.name ?? '');
     setDescription(contestant?.description ?? '');
     setNewFile(null);
     setRemoveExistingPhoto(false);
-    setErrors({ number: '', name: '', description: '', photo: '' });
+    setErrors({ category: '', number: '', name: '', description: '', photo: '' });
     setFormError('');
     setConfirmDiscard(false);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
-  }, [isOpen, contestant, defaultNumber]);
+  }, [isOpen, contestant, defaultNumber, defaultCategory, getNextNumberForCategory]);
+
+  // Update suggested number when category changes (add mode only)
+  useEffect(() => {
+    if (!isOpen || isEditMode) return;
+    if (getNextNumberForCategory) {
+      setNumberInput(String(getNextNumberForCategory(category)));
+    }
+  }, [category, isOpen, isEditMode, getNextNumberForCategory]);
 
   useEffect(() => {
     if (!newFile) {
       setPreviewUrl('');
       return undefined;
     }
-
     const objectUrl = URL.createObjectURL(newFile);
     setPreviewUrl(objectUrl);
-
     return () => {
       URL.revokeObjectURL(objectUrl);
     };
   }, [newFile]);
 
-  const initialNumber = contestant ? String(contestant.contestant_number) : String(defaultNumber);
+  const initialCategory = contestant?.category ?? defaultCategory ?? 'male';
+  const initialNumber = contestant
+    ? String(contestant.contestant_number)
+    : String(defaultNumber ?? 1);
   const initialName = contestant?.name ?? '';
   const initialDescription = contestant?.description ?? '';
 
   const isDirty =
+    category !== initialCategory ||
     numberInput !== initialNumber ||
     name !== initialName ||
     description !== initialDescription ||
@@ -125,16 +147,12 @@ export default function ContestantFormModal({
   const handleFileChange = (event) => {
     const file = event.target.files?.[0] ?? null;
     if (!file) return;
-
     const fileError = validateImageFile(file);
     if (fileError) {
       setErrors((prev) => ({ ...prev, photo: fileError }));
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
+      if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
-
     setErrors((prev) => ({ ...prev, photo: '' }));
     setNewFile(file);
     setRemoveExistingPhoto(false);
@@ -146,13 +164,15 @@ export default function ContestantFormModal({
     setRemoveExistingPhoto(true);
     setErrors((prev) => ({ ...prev, photo: '' }));
     setConfirmDiscard(false);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const validate = () => {
-    const nextErrors = { number: '', name: '', description: '', photo: '' };
+    const nextErrors = { category: '', number: '', name: '', description: '', photo: '' };
+
+    if (!category || !CATEGORIES.some((c) => c.value === category)) {
+      nextErrors.category = 'Please select a category.';
+    }
 
     const parsedNum = Number(numberInput);
     if (!numberInput.trim() || !Number.isInteger(parsedNum) || parsedNum < 1) {
@@ -172,13 +192,11 @@ export default function ContestantFormModal({
 
     if (newFile) {
       const photoErr = validateImageFile(newFile);
-      if (photoErr) {
-        nextErrors.photo = photoErr;
-      }
+      if (photoErr) nextErrors.photo = photoErr;
     }
 
     setErrors(nextErrors);
-    return !nextErrors.number && !nextErrors.name && !nextErrors.description && !nextErrors.photo;
+    return !nextErrors.category && !nextErrors.number && !nextErrors.name && !nextErrors.description && !nextErrors.photo;
   };
 
   const handleSubmit = async (event) => {
@@ -206,6 +224,7 @@ export default function ContestantFormModal({
 
       if (isEditMode) {
         const updatePayload = {
+          category,
           contestant_number: parsedNumber,
           name: trimmedName,
           description: cleanDescription,
@@ -223,9 +242,7 @@ export default function ContestantFormModal({
           .eq('id', contestant.id);
 
         if (updateError) {
-          if (newlyUploadedUrl) {
-            await removePhotoByUrl(newlyUploadedUrl);
-          }
+          if (newlyUploadedUrl) await removePhotoByUrl(newlyUploadedUrl);
           throw updateError;
         }
 
@@ -236,6 +253,7 @@ export default function ContestantFormModal({
         toast.success(`Updated ${trimmedName}.`);
       } else {
         const insertPayload = {
+          category,
           contestant_number: parsedNumber,
           name: trimmedName,
           description: cleanDescription,
@@ -247,9 +265,7 @@ export default function ContestantFormModal({
           .insert(insertPayload);
 
         if (insertError) {
-          if (newlyUploadedUrl) {
-            await removePhotoByUrl(newlyUploadedUrl);
-          }
+          if (newlyUploadedUrl) await removePhotoByUrl(newlyUploadedUrl);
           throw insertError;
         }
 
@@ -259,7 +275,7 @@ export default function ContestantFormModal({
       onClose();
       onSaved();
     } catch (err) {
-      setFormError(mapContestantSaveError(err, parsedNumber));
+      setFormError(mapContestantSaveError(err, parsedNumber, category));
     } finally {
       submittingRef.current = false;
       setSaving(false);
@@ -284,11 +300,7 @@ export default function ContestantFormModal({
           >
             <p className="font-semibold">You have unsaved changes. Discard changes?</p>
             <div className="mt-2.5 flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setConfirmDiscard(false)}
-              >
+              <Button size="sm" variant="outline" onClick={() => setConfirmDiscard(false)}>
                 Keep editing
               </Button>
               <Button size="sm" variant="danger" onClick={onClose}>
@@ -308,12 +320,9 @@ export default function ContestantFormModal({
         )}
 
         <form onSubmit={handleSubmit} noValidate className="space-y-4">
-          {/* Photo Picker & Preview */}
+          {/* Photo */}
           <div>
-            <label
-              htmlFor={photoId}
-              className="mb-1.5 block text-sm font-medium text-ink-900"
-            >
+            <label htmlFor={photoId} className="mb-1.5 block text-sm font-medium text-ink-900">
               Contestant photo
             </label>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -332,7 +341,6 @@ export default function ContestantFormModal({
                   </div>
                 )}
               </div>
-
               <div className="flex-1 space-y-2">
                 <input
                   ref={fileInputRef}
@@ -366,9 +374,7 @@ export default function ContestantFormModal({
                     </Button>
                   )}
                 </div>
-                <p className="text-xs text-ink-500">
-                  JPG, PNG, or WebP (max 15 MB, automatically resized).
-                </p>
+                <p className="text-xs text-ink-500">JPG, PNG, or WebP (max 15 MB, automatically resized).</p>
                 {errors.photo && (
                   <p id={photoErrorId} className="text-xs font-medium text-error-700">
                     {errors.photo}
@@ -378,12 +384,44 @@ export default function ContestantFormModal({
             </div>
           </div>
 
+          {/* Category */}
+          <div>
+            <label htmlFor={categoryId} className="mb-1.5 block text-sm font-medium text-ink-900">
+              Category
+            </label>
+            <select
+              id={categoryId}
+              value={category}
+              onChange={(e) => {
+                setCategory(e.target.value);
+                setConfirmDiscard(false);
+                if (errors.category) setErrors((prev) => ({ ...prev, category: '' }));
+              }}
+              disabled={saving}
+              aria-invalid={Boolean(errors.category)}
+              aria-describedby={errors.category ? categoryErrorId : undefined}
+              className={`min-h-[44px] w-full rounded-xl border bg-white px-3.5 py-2.5 text-base text-ink-900 transition-colors focus:outline-2 focus:outline-offset-0 ${
+                errors.category
+                  ? 'border-error-600 focus:border-error-600 focus:outline-error-600/20'
+                  : 'border-ink-200 focus:border-royal-500 focus:outline-royal-500/20'
+              }`}
+            >
+              {CATEGORIES.map(({ value, label }) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            {errors.category && (
+              <p id={categoryErrorId} className="mt-1.5 text-xs font-medium text-error-700">
+                {errors.category}
+              </p>
+            )}
+          </div>
+
           {/* Contestant Number */}
           <div>
-            <label
-              htmlFor={numberId}
-              className="mb-1.5 block text-sm font-medium text-ink-900"
-            >
+            <label htmlFor={numberId} className="mb-1.5 block text-sm font-medium text-ink-900">
               Contestant number
             </label>
             <input
@@ -415,10 +453,7 @@ export default function ContestantFormModal({
 
           {/* Name */}
           <div>
-            <label
-              htmlFor={nameId}
-              className="mb-1.5 block text-sm font-medium text-ink-900"
-            >
+            <label htmlFor={nameId} className="mb-1.5 block text-sm font-medium text-ink-900">
               Full name
             </label>
             <input
@@ -450,15 +485,10 @@ export default function ContestantFormModal({
           {/* Description */}
           <div>
             <div className="mb-1.5 flex items-center justify-between gap-2">
-              <label
-                htmlFor={descId}
-                className="block text-sm font-medium text-ink-900"
-              >
+              <label htmlFor={descId} className="block text-sm font-medium text-ink-900">
                 Description <span className="font-normal text-ink-500">(optional)</span>
               </label>
-              <span className="text-xs text-ink-500 tabular-nums">
-                {description.length}/500
-              </span>
+              <span className="text-xs text-ink-500 tabular-nums">{description.length}/500</span>
             </div>
             <textarea
               id={descId}

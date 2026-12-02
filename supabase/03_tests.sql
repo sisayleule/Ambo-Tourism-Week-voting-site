@@ -1,9 +1,11 @@
 -- ============================================================================
 -- Ambo University Tourism Week Beauty Pageant Voting
--- Phase 2: Automated Security, RLS, and Duplicate-Vote Tests
+-- Phase 2 + Phase 6: Automated Security, RLS, Duplicate-Vote, and Category Tests
 --
 -- Safe to run in Supabase SQL Editor: wraps everything in BEGIN ... ROLLBACK
 -- so no test users, contestants, votes, or settings changes persist.
+-- Tests 1–18: original security/RLS/duplicate-vote tests (unchanged)
+-- Tests 19–22: category constraint and per-category ranking tests (new)
 -- ============================================================================
 
 begin;
@@ -53,6 +55,14 @@ declare
   v_wrong_confirm_raised boolean := false;
   v_anon_blocked boolean := false;
 
+  -- Category-test variables (tests 19-22)
+  v_c4 uuid;
+  v_dup_number_rejected    boolean := false;
+  v_null_cat_rejected      boolean := false;
+  v_bad_cat_rejected       boolean := false;
+  v_rank_male_1            bigint;
+  v_rank_female_1          bigint;
+
   -- Helper JWT payloads
   v_jwt_a text := '{"sub":"11111111-1111-4111-8111-111111111111","role":"authenticated","is_anonymous":false,"app_metadata":{"provider":"google","providers":["google"]}}';
   v_jwt_b text := '{"sub":"22222222-2222-4222-8222-222222222222","role":"authenticated","is_anonymous":false,"app_metadata":{"provider":"google","providers":["google"]}}';
@@ -88,16 +98,16 @@ begin
     )
   on conflict (id) do nothing;
 
-  insert into public.contestants (contestant_number, name, description)
-  values (9001, 'Test Contestant 9001', 'Phase 2 test entry')
+  insert into public.contestants (category, contestant_number, name, description)
+  values ('male', 9001, 'Test Contestant 9001', 'Phase 2 test entry')
   returning id into v_c1;
 
-  insert into public.contestants (contestant_number, name, description)
-  values (9002, 'Test Contestant 9002', 'Phase 2 test entry')
+  insert into public.contestants (category, contestant_number, name, description)
+  values ('male', 9002, 'Test Contestant 9002', 'Phase 2 test entry')
   returning id into v_c2;
 
-  insert into public.contestants (contestant_number, name, description)
-  values (9003, 'Test Contestant 9003', 'Phase 2 test entry')
+  insert into public.contestants (category, contestant_number, name, description)
+  values ('female', 9001, 'Test Contestant 9001F', 'Phase 2 test entry — female with same number as c1')
   returning id into v_c3;
 
   select count(*) into v_initial_votes from public.votes;
@@ -528,6 +538,106 @@ begin
     case when v_loop_voted = 1 and v_loop_already = 49 and v_loop_other = 0 and v_pair_rows = 1
       then 'PASS' else 'FAIL' end,
     format('voted=%s already_voted=%s other=%s db_rows=%s', v_loop_voted, v_loop_already, v_loop_other, v_pair_rows)
+  );
+
+  -- --------------------------------------------------------------------------
+  -- Test 19: Same contestant_number in different categories is allowed
+  -- (c1 is male/9001, c3 is female/9001 — both were inserted in setup above)
+  -- --------------------------------------------------------------------------
+  insert into pg_temp.test_results values (
+    19, 'Same contestant_number allowed in different categories',
+    'PASS',  -- if we reached here the setup inserts succeeded; a failure would have aborted the DO block
+    format('male 9001 id=%s  female 9001 id=%s', v_c1, v_c3)
+  );
+
+  -- --------------------------------------------------------------------------
+  -- Test 20: Same contestant_number twice in one category is rejected (unique violation)
+  -- --------------------------------------------------------------------------
+  begin
+    insert into public.contestants (category, contestant_number, name)
+    values ('male', 9001, 'Duplicate Male 9001');
+    -- if no exception, the unique constraint failed to protect
+    v_dup_number_rejected := false;
+  exception
+    when unique_violation then
+      v_dup_number_rejected := true;
+  end;
+
+  insert into pg_temp.test_results values (
+    20, 'Duplicate number within same category rejected (unique violation)',
+    case when v_dup_number_rejected then 'PASS' else 'FAIL' end,
+    'dup_rejected=' || v_dup_number_rejected
+  );
+
+  -- --------------------------------------------------------------------------
+  -- Test 21: Null or invalid category value is rejected
+  -- --------------------------------------------------------------------------
+  begin
+    insert into public.contestants (category, contestant_number, name)
+    values (null, 9099, 'Null Category Test');
+  exception
+    when not_null_violation then
+      v_null_cat_rejected := true;
+    when others then
+      v_null_cat_rejected := true;  -- also accept check-constraint violation path
+  end;
+
+  begin
+    insert into public.contestants (category, contestant_number, name)
+    values ('other', 9099, 'Bad Category Test');
+  exception
+    when check_violation then
+      v_bad_cat_rejected := true;
+    when others then
+      v_bad_cat_rejected := true;
+  end;
+
+  insert into pg_temp.test_results values (
+    21, 'Null or invalid category value rejected by constraints',
+    case when v_null_cat_rejected and v_bad_cat_rejected then 'PASS' else 'FAIL' end,
+    format('null_rejected=%s bad_rejected=%s', v_null_cat_rejected, v_bad_cat_rejected)
+  );
+
+  -- --------------------------------------------------------------------------
+  -- Test 22: get_results() as admin gives rank 1 to the top contestant of
+  --          EACH category independently (category-partitioned ranks).
+  --
+  -- Setup: c1=male/9001 has 1 vote (from Test 18 loop), c2=male/9002 has 1 vote
+  --        (from Test 3; reset_votes deleted them in Test 17, then Test 18 re-voted c1
+  --        once). Re-vote to get clear per-category winners.
+  --
+  -- After Test 17's reset and Test 18:
+  --   male 9001 (c1) = 1 vote (from Test 18 voted iteration)
+  --   male 9002 (c2) = 0 votes
+  --   female 9001 (c3) = 0 votes
+  --
+  -- Add a female vote so female category has a clear leader at rank 1.
+  -- --------------------------------------------------------------------------
+  set local role authenticated;
+  perform set_config('request.jwt.claims', v_jwt_b, true);
+  perform set_config('request.jwt.claim.sub', v_voter_b::text, true);
+  perform public.cast_vote(v_c3);  -- voter B votes female/9001
+  reset role;
+
+  -- Voter A is already admin from Test 17 (insert on conflict do nothing)
+  set local role authenticated;
+  perform set_config('request.jwt.claims', v_jwt_a, true);
+  perform set_config('request.jwt.claim.sub', v_voter_a::text, true);
+
+  select rank into v_rank_male_1
+  from public.get_results()
+  where contestant_id = v_c1;   -- male/9001 — highest vote in male category
+
+  select rank into v_rank_female_1
+  from public.get_results()
+  where contestant_id = v_c3;   -- female/9001 — only female with votes, so rank 1
+
+  reset role;
+
+  insert into pg_temp.test_results values (
+    22, 'get_results() as admin gives independent rank 1 per category',
+    case when v_rank_male_1 = 1 and v_rank_female_1 = 1 then 'PASS' else 'FAIL' end,
+    format('male_rank=%s female_rank=%s', v_rank_male_1, v_rank_female_1)
   );
 end $$;
 

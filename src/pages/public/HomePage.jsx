@@ -15,6 +15,7 @@ import { useMyVotes } from '../../hooks/useMyVotes';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { useVotingSettings } from '../../hooks/useVotingSettings';
 import { isAuthOrJwtError, SESSION_EXPIRED_MESSAGE } from '../../lib/authErrors';
+import { CATEGORIES, categoryLabel, groupByCategory } from '../../lib/categories';
 import {
   CAMPUS_NAME,
   EVENT_NAME,
@@ -41,7 +42,6 @@ function withTimeout(promise, ms) {
       reject(new Error('VOTE_REQUEST_TIMEOUT'));
     }, ms);
   });
-
   return Promise.race([promise, timeoutPromise]).finally(() => {
     clearTimeout(timerId);
   });
@@ -80,6 +80,70 @@ function ResultsSectionFallback() {
   );
 }
 
+/**
+ * Segmented tab switch for Men / Women.
+ * Shows nothing (just a heading) when only one category has contestants.
+ */
+function CategoryTabs({ grouped, activeCategory, onSelect }) {
+  const categories = CATEGORIES.filter(({ value }) => grouped.has(value));
+
+  // Single category — render a plain heading, no switch needed
+  if (categories.length <= 1) {
+    const { label } = categories[0] ?? { label: '' };
+    return (
+      <h2 className="font-display text-lg font-bold text-royal-800">{label}</h2>
+    );
+  }
+
+  const handleKeyDown = (e, currentIndex) => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      const dir = e.key === 'ArrowRight' ? 1 : -1;
+      const next = (currentIndex + dir + categories.length) % categories.length;
+      onSelect(categories[next].value);
+    }
+  };
+
+  return (
+    <div
+      role="tablist"
+      aria-label="Contestant categories"
+      className="flex gap-1 rounded-2xl border border-gold-200/80 bg-cream-100/70 p-1"
+    >
+      {categories.map(({ value, label }, idx) => {
+        const count = grouped.get(value)?.length ?? 0;
+        const isActive = value === activeCategory;
+        return (
+          <button
+            key={value}
+            role="tab"
+            aria-selected={isActive}
+            tabIndex={isActive ? 0 : -1}
+            onClick={() => onSelect(value)}
+            onKeyDown={(e) => handleKeyDown(e, idx)}
+            className={`flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-sm font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-royal-500 ${
+              isActive
+                ? 'bg-white text-royal-800 shadow-sm'
+                : 'text-ink-600 hover:bg-white/60 hover:text-royal-700'
+            }`}
+          >
+            {label}
+            <span
+              className={`inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-full px-1 text-xs tabular-nums ${
+                isActive
+                  ? 'bg-royal-100 text-royal-700'
+                  : 'bg-ink-100 text-ink-500'
+              }`}
+            >
+              {count}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function HomePage() {
   const toast = useToast();
   const { user, signInWithGoogle, signOut } = useAuth();
@@ -106,12 +170,31 @@ export default function HomePage() {
   const inFlightRef = useRef(new Set());
   const isMountedRef = useRef(true);
 
+  // Active category tab — default to first category that has contestants
+  const [activeCategory, setActiveCategory] = useState(null);
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
     };
   }, []);
+
+  // Group contestants by category
+  const grouped = groupByCategory(contestants);
+
+  // Pick a valid default tab once contestants load
+  useEffect(() => {
+    if (contestants.length === 0) return;
+    setActiveCategory((prev) => {
+      // Keep the current tab if it still has contestants
+      if (prev && grouped.has(prev)) return prev;
+      // Otherwise default to the first category that has contestants
+      return CATEGORIES.find(({ value }) => grouped.has(value))?.value ?? null;
+    });
+  }, [contestants]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const visibleContestants = activeCategory ? (grouped.get(activeCategory) ?? []) : [];
 
   const isVotingOpen = isVotingCurrentlyOpen(settings);
 
@@ -121,11 +204,9 @@ export default function HomePage() {
         toast.error(OFFLINE_VOTE_MESSAGE);
         return;
       }
-
       if (inFlightRef.current.has(contestant.id) || votedIds.has(contestant.id)) {
         return;
       }
-
       if (!user) {
         toast.info('Please sign in with Google to vote');
         try {
@@ -138,13 +219,11 @@ export default function HomePage() {
         }
         return;
       }
-
       if (!isVotingOpen) {
         toast.error('Voting is closed right now.');
         reloadSettings();
         return;
       }
-
       setConfirmContestant(contestant);
     },
     [isOnline, votedIds, user, isVotingOpen, toast, signInWithGoogle, reloadSettings]
@@ -168,7 +247,6 @@ export default function HomePage() {
       setConfirmContestant(null);
       return;
     }
-
     if (inFlightRef.current.has(contestantId)) {
       return;
     }
@@ -214,9 +292,7 @@ export default function HomePage() {
         }
       }
 
-      if (error) {
-        throw error;
-      }
+      if (error) throw error;
 
       const status = data?.status;
       const feedback = getVoteMessage(status, target.name);
@@ -265,8 +341,16 @@ export default function HomePage() {
   const isModalSubmitting = Boolean(
     confirmContestant && inFlightIds.has(confirmContestant.id)
   );
+
+  // Category-aware modal title: "Vote for Women No. 03, Name?"
   const confirmNumberLabel = confirmContestant
     ? String(confirmContestant.contestant_number).padStart(2, '0')
+    : '';
+  const confirmCategoryLabel = confirmContestant
+    ? categoryLabel(confirmContestant.category)
+    : '';
+  const confirmModalTitle = confirmContestant
+    ? `Vote for ${confirmCategoryLabel} No. ${confirmNumberLabel}, ${confirmContestant.name}?`
     : '';
 
   return (
@@ -297,7 +381,7 @@ export default function HomePage() {
         error={settingsError}
       />
 
-      {/* Offline Banner (only when offline) */}
+      {/* Offline Banner */}
       <OfflineBanner isOnline={isOnline} />
 
       {/* Contestants Grid */}
@@ -322,23 +406,40 @@ export default function HomePage() {
             message="Please check back once the official contestant list is published."
           />
         ) : (
-          <div className="grid grid-cols-1 gap-3.5 min-[360px]:grid-cols-2 sm:gap-5 md:grid-cols-3 lg:grid-cols-4">
-            {contestants.map((contestant, index) => (
-              <ContestantCard
-                key={contestant.id}
-                contestant={contestant}
-                index={index}
-                hasVoted={votedIds.has(contestant.id)}
-                isVotingOpen={isVotingOpen}
-                isInFlight={inFlightIds.has(contestant.id)}
-                onVoteClick={handleVoteClick}
+          <div className="space-y-4">
+            {/* Category tab switch */}
+            <CategoryTabs
+              grouped={grouped}
+              activeCategory={activeCategory}
+              onSelect={setActiveCategory}
+            />
+
+            {/* Contestant grid for active category */}
+            {visibleContestants.length === 0 ? (
+              <EmptyState
+                title="No contestants in this category yet"
+                message="Check back once contestants have been added."
               />
-            ))}
+            ) : (
+              <div className="grid grid-cols-1 gap-3.5 min-[360px]:grid-cols-2 sm:gap-5 md:grid-cols-3 lg:grid-cols-4">
+                {visibleContestants.map((contestant, index) => (
+                  <ContestantCard
+                    key={contestant.id}
+                    contestant={contestant}
+                    index={index}
+                    hasVoted={votedIds.has(contestant.id)}
+                    isVotingOpen={isVotingOpen}
+                    isInFlight={inFlightIds.has(contestant.id)}
+                    onVoteClick={handleVoteClick}
+                  />
+                ))}
+              </div>
+            )}
           </div>
         )}
       </section>
 
-      {/* Public Results Section (lazy-loaded and rendered only when results_visible is true) */}
+      {/* Public Results Section */}
       {settings?.results_visible === true && (
         <Suspense fallback={<ResultsSectionFallback />}>
           <ResultsSection />
@@ -349,11 +450,7 @@ export default function HomePage() {
       <Modal
         isOpen={Boolean(confirmContestant)}
         onClose={handleCloseModal}
-        title={
-          confirmContestant
-            ? `Vote for No. ${confirmNumberLabel} ${confirmContestant.name}?`
-            : ''
-        }
+        title={confirmModalTitle}
       >
         <p className="text-base leading-relaxed text-ink-700">
           You can vote for other contestants too, but only once for each.

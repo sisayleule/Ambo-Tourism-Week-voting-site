@@ -256,6 +256,7 @@ async function run() {
   {
     const ALLOWED_CONTESTANT_KEYS = new Set([
       'id',
+      'category',
       'contestant_number',
       'name',
       'description',

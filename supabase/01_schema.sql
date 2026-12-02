@@ -13,12 +13,16 @@
 -- Contestants eligible for public voting
 create table if not exists public.contestants (
   id uuid primary key default gen_random_uuid(),
-  contestant_number integer not null unique,
+  -- category: 'male' or 'female'. Contestant numbers restart from 1 within each category.
+  category text not null default 'male',
+  contestant_number integer not null,
   name text not null,
   description text,
   profile_image text,
   created_at timestamptz not null default now(),
   constraint contestants_number_positive check (contestant_number > 0),
+  constraint contestants_category_check check (category in ('male', 'female')),
+  constraint contestants_category_number_key unique (category, contestant_number),
   constraint contestants_name_length check (char_length(trim(name)) between 1 and 100),
   constraint contestants_description_length check (description is null or char_length(description) <= 500)
 );
@@ -222,14 +226,21 @@ $$;
 -- Returns aggregated vote counts and rankings for all contestants without
 -- exposing voter identities. Public callers may read results only when
 -- voting_settings.results_visible is true; admins may always read results.
+-- Rank is computed PER CATEGORY so Men No. 1 and Women No. 1 each have rank 1.
+--
+-- DROP FUNCTION first: required when upgrading from the old return type
+-- (which lacked the category column). CREATE OR REPLACE cannot change
+-- the return type of an existing function (Postgres error 42P13).
+drop function if exists public.get_results();
 create or replace function public.get_results()
 returns table (
-  contestant_id uuid,
+  contestant_id     uuid,
+  category          text,
   contestant_number integer,
-  name text,
-  profile_image text,
-  vote_count bigint,
-  rank bigint
+  name              text,
+  profile_image     text,
+  vote_count        bigint,
+  rank              bigint
 )
 language plpgsql
 stable
@@ -253,24 +264,29 @@ begin
   return query
   with vote_totals as (
     select
-      c.id as c_id,
+      c.id                as c_id,
+      c.category          as c_category,
       c.contestant_number as c_number,
-      c.name as c_name,
-      c.profile_image as c_image,
+      c.name              as c_name,
+      c.profile_image     as c_image,
       count(v.id)::bigint as total_votes
     from public.contestants c
     left join public.votes v on v.contestant_id = c.id
-    group by c.id, c.contestant_number, c.name, c.profile_image
+    group by c.id, c.category, c.contestant_number, c.name, c.profile_image
   )
   select
     vt.c_id,
+    vt.c_category,
     vt.c_number,
     vt.c_name,
     vt.c_image,
     vt.total_votes,
-    rank() over (order by vt.total_votes desc) as rnk
+    rank() over (
+      partition by vt.c_category
+      order by vt.total_votes desc
+    ) as rnk
   from vote_totals vt
-  order by rnk asc, vt.c_number asc;
+  order by vt.c_category, rnk, vt.c_number;
 end;
 $$;
 

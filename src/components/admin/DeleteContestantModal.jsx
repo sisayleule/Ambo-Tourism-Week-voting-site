@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { categoryLabel } from '../../lib/categories';
 import { removePhotoByUrl } from '../../lib/imageUpload';
 import { supabase } from '../../lib/supabase';
 import Button from '../ui/Button';
@@ -67,11 +68,16 @@ export default function DeleteContestantModal({
     ? `This also permanently deletes all ${voteCount} ${voteCount === 1 ? 'vote' : 'votes'} for this contestant.`
     : 'This also permanently deletes all votes for this contestant.';
 
+  const catLabel = contestant?.category ? categoryLabel(contestant.category) : null;
+  const modalTitle = contestant
+    ? `Delete ${catLabel ? `${catLabel} ` : ''}${contestant.name}?`
+    : 'Delete contestant?';
+
   return (
     <Modal
       isOpen={isOpen}
       onClose={handleClose}
-      title={contestant ? `Delete ${contestant.name}?` : 'Delete contestant?'}
+      title={modalTitle}
     >
       <p className="text-sm leading-relaxed text-ink-700">{warningText}</p>
 

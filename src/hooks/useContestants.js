@@ -40,7 +40,8 @@ export function useContestants() {
         try {
           const { data, error: queryError } = await supabase
             .from('contestants')
-            .select('id, contestant_number, name, description, profile_image')
+            .select('id, category, contestant_number, name, description, profile_image')
+            .order('category', { ascending: true })
             .order('contestant_number', { ascending: true });
 
           if (queryError) throw queryError;
