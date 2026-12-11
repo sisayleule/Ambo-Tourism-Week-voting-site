@@ -3,6 +3,9 @@ import Badge from '../ui/Badge';
 import Button from '../ui/Button';
 import Card from '../ui/Card';
 
+// To switch the mobile photo back to square, change this to 'aspect-square'.
+const MOBILE_PHOTO_ASPECT = 'aspect-square';
+
 function isSafeImageUrl(url) {
   if (!url || typeof url !== 'string') return false;
   const trimmed = url.trim();
@@ -49,7 +52,8 @@ export default function ContestantCard({
     <Card padding="sm" hoverable className="flex flex-col justify-between">
       <div>
         {/* Photo — no overlay badge on mobile; overlay badge on sm+ */}
-        <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-gradient-to-br from-royal-100 via-cream-200 to-gold-100">
+        {/* Mobile: 4:5 portrait via MOBILE_PHOTO_ASPECT; sm+ keeps square */}
+        <div className={`relative ${MOBILE_PHOTO_ASPECT} sm:aspect-square w-full overflow-hidden rounded-xl bg-gradient-to-br from-royal-100 via-cream-200 to-gold-100`}>
           {showImage ? (
             <img
               src={contestant.profile_image}
@@ -91,7 +95,7 @@ export default function ContestantCard({
             <Badge variant="info">No. {numberLabel}</Badge>
           </div>
 
-          <h2 className="font-display text-base font-bold text-royal-800 sm:text-lg">
+          <h2 className="font-display text-xl font-bold text-royal-800 sm:text-lg">
             {contestant.name}
           </h2>
           {contestant.description && (
@@ -110,6 +114,7 @@ export default function ContestantCard({
           loading={isInFlight}
           disabled={buttonDisabled}
           onClick={() => onVoteClick(contestant)}
+          className="min-h-[48px] sm:min-h-0"
         >
           {buttonLabel}
         </Button>

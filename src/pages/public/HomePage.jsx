@@ -49,11 +49,17 @@ function withTimeout(promise, ms) {
 
 function ContestantSkeletonGrid() {
   return (
-    <div className="grid grid-cols-1 gap-3.5 min-[360px]:grid-cols-2 sm:gap-5 md:grid-cols-3 lg:grid-cols-4">
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-5 md:grid-cols-3 lg:grid-cols-4">
+      {/* 3 cards shown on mobile (single column); all 6 shown from sm up */}
       {[1, 2, 3, 4, 5, 6].map((item) => (
-        <Card key={item} padding="sm" className="flex flex-col justify-between">
+        <Card
+          key={item}
+          padding="sm"
+          className={`flex flex-col justify-between${item > 3 ? ' hidden sm:flex' : ''}`}
+        >
           <div>
-            <Skeleton className="aspect-square w-full rounded-xl" />
+            {/* Portrait ratio on mobile, square on sm+ — matches ContestantCard */}
+            <Skeleton className="aspect-[4/5] sm:aspect-square w-full rounded-xl" />
             <div className="mt-3 space-y-2">
               <Skeleton className="h-5 w-3/4" />
               <Skeleton className="h-4 w-full" />
@@ -421,7 +427,7 @@ export default function HomePage() {
                 message="Check back once contestants have been added."
               />
             ) : (
-              <div className="grid grid-cols-1 gap-3.5 min-[360px]:grid-cols-2 sm:gap-5 md:grid-cols-3 lg:grid-cols-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 sm:gap-5 md:grid-cols-3 lg:grid-cols-4">
                 {visibleContestants.map((contestant, index) => (
                   <ContestantCard
                     key={contestant.id}
